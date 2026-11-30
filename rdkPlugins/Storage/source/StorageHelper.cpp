@@ -20,7 +20,6 @@
 #include "StorageHelper.h"
 #include "ImageManager.h"
 #include "DobbyRdkPluginUtils.h"
-#include "SafeDirectory.h"
 
 #include <stdio.h>
 #include <errno.h>
