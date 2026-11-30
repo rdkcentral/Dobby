@@ -184,6 +184,8 @@ protected:
         ctemplate::StringToTemplateCache(
             kCwdTemplateName,
             kCwdTemplateStr,
+            ctemplate::DO_NOT_STRIP);
+
         ctemplate::StringToTemplateCache(
             kSeccompTemplateName,
             kSeccompTemplateStr,
@@ -482,4 +484,5 @@ TEST_F(DobbySpecConfigTest, Cwd_JsonEscapingProducesValidConfigForBothTemplates)
             << variant.first;
     }
 }
+
 
