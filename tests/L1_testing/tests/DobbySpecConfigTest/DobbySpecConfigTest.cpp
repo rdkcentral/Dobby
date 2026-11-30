@@ -431,6 +431,68 @@ TEST_F(DobbySpecConfigTest, Cwd_IsOptionalAndDefaultsToContainerRoot)
     EXPECT_EQ(expandCwdTemplate(*cfg), "CWD=/");
 }
 
+TEST_F(DobbySpecConfigTest, MountsAndPluginNames_JsonEscapingForBothTemplates)
+{
+    const std::string mountType = "tm\"pfs";
+    const std::string mountOpt = "ro\", \"rw";
+    const std::string legacyName = "legacy\"}, \"injected\": {\"x\":\"";
+    const std::string rdkName = "rdk\"}, \"injected\": {\"x\":\"";
+
+    auto cfg = makeConfig(kSpecMemOnly);
+    ASSERT_TRUE(cfg->isValid());
+
+    auto* mount = cfg->mDictionary->AddSectionDictionary("MOUNT_SECTION");
+    mount->SetValue("MOUNT_DST", "/mnt/test");
+    mount->SetValue("MOUNT_TYPE", mountType);
+    mount->SetValue("MOUNT_SRC", "src");
+    mount->AddSectionDictionary("MOUNT_OPT_SECTION")->SetValue("MOUNT_OPT", mountOpt);
+
+    cfg->mDictionary->ShowSection("ENABLE_LEGACY_PLUGINS");
+    auto* legacy = cfg->mDictionary->AddSectionDictionary("DOBBY_PLUGIN_SECTION");
+    legacy->SetValue("PLUGIN_NAME", legacyName);
+    legacy->SetValue("PLUGIN_DATA", "{}");
+
+    cfg->mDictionary->ShowSection("ENABLE_RDK_PLUGINS");
+    auto* rdk = cfg->mDictionary->AddSectionDictionary("RDK_PLUGIN_SECTION");
+    rdk->SetValue("RDK_PLUGIN_NAME", rdkName);
+    rdk->SetValue("RDK_PLUGIN_REQUIRED", "false");
+    rdk->SetValue("RDK_PLUGIN_DEPENDS_ON", "[]");
+    rdk->SetValue("RDK_PLUGIN_DATA", "{}");
+
+    const std::pair<const char*, const char*> templateVariants[] = {
+        {"test_oci_standard_mount_escape", ociJsonTemplateStandard},
+        {"test_oci_vm_mount_escape", ociJsonTemplateVm},
+    };
+
+    for (const auto& variant : templateVariants)
+    {
+        ctemplate::TemplateCache cache;
+        ASSERT_TRUE(cache.StringToTemplateCache(variant.first, variant.second,
+                                                ctemplate::STRIP_WHITESPACE));
+        cache.Freeze();
+
+        std::string rendered;
+        ASSERT_TRUE(cache.ExpandNoLoad(variant.first, ctemplate::STRIP_WHITESPACE,
+                                       cfg->mDictionary, nullptr, &rendered));
+
+        Json::Value parsed;
+        Json::Reader reader;
+        ASSERT_TRUE(reader.parse(rendered, parsed))
+            << variant.first << ": " << reader.getFormattedErrorMessages();
+
+        const Json::Value& mounts = parsed["mounts"];
+        const Json::Value& last = mounts[mounts.size() - 1];
+        EXPECT_EQ(last["type"].asString(), mountType) << variant.first;
+        ASSERT_EQ(last["options"].size(), 1u) << variant.first;
+        EXPECT_EQ(last["options"][0].asString(), mountOpt) << variant.first;
+
+        EXPECT_TRUE(parsed["legacyPlugins"].isMember(legacyName)) << variant.first;
+        EXPECT_TRUE(parsed["rdkPlugins"].isMember(rdkName)) << variant.first;
+        EXPECT_FALSE(parsed["legacyPlugins"].isMember("injected")) << variant.first;
+        EXPECT_FALSE(parsed["rdkPlugins"].isMember("injected")) << variant.first;
+    }
+}
+
 TEST_F(DobbySpecConfigTest, Cwd_JsonEscapingProducesValidConfigForBothTemplates)
 {
     const std::string cwd = "/home/my \"quoted\" app\\data";
