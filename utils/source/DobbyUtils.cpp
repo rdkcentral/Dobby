@@ -22,7 +22,6 @@
  */
 #include "DobbyUtils.h"
 #include "DobbyTimer.h"
-#include "SafeDirectory.h"
 
 #include <Logging.h>
 #include <FileUtilities.h>
@@ -1747,4 +1746,5 @@ uid_t DobbyUtils::getUID(pid_t pid) const
 {
     return static_cast<uid_t>(getGIDorUID(pid, "Uid"));
 }
+
 
