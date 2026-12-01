@@ -243,10 +243,10 @@ static const char* ociJsonTemplate = R"JSON(
         },{{/SYSLOG_SECTION}}
         {{#MOUNT_SECTION}}{
             "destination": "{{MOUNT_DST:json_escape}}",
-            "type": "{{MOUNT_TYPE}}",
+            "type": "{{MOUNT_TYPE:json_escape}}",
             "source": "{{MOUNT_SRC:json_escape}}",
             "options": [
-                {{#MOUNT_OPT_SECTION}}"{{MOUNT_OPT}}"{{#MOUNT_OPT_SECTION_separator}},{{/MOUNT_OPT_SECTION_separator}}
+                {{#MOUNT_OPT_SECTION}}"{{MOUNT_OPT:json_escape}}"{{#MOUNT_OPT_SECTION_separator}},{{/MOUNT_OPT_SECTION_separator}}
                 {{/MOUNT_OPT_SECTION}}
             ]
         },{{/MOUNT_SECTION}}
@@ -392,7 +392,7 @@ static const char* ociJsonTemplate = R"JSON(
     {{#ENABLE_LEGACY_PLUGINS}}
     "legacyPlugins": {
         {{#DOBBY_PLUGIN_SECTION}}
-        "{{PLUGIN_NAME}}": {
+        "{{PLUGIN_NAME:json_escape}}": {
             "required": true,
             "data": {{PLUGIN_DATA}}
         }{{#DOBBY_PLUGIN_SECTION_separator}},{{/DOBBY_PLUGIN_SECTION_separator}}
@@ -402,7 +402,7 @@ static const char* ociJsonTemplate = R"JSON(
     {{#ENABLE_RDK_PLUGINS}}
     "rdkPlugins": {
         {{#RDK_PLUGIN_SECTION}}
-        "{{RDK_PLUGIN_NAME}}": {
+        "{{RDK_PLUGIN_NAME:json_escape}}": {
             "required": {{RDK_PLUGIN_REQUIRED}},
             "dependsOn": {{RDK_PLUGIN_DEPENDS_ON}},
             "data": {{RDK_PLUGIN_DATA}}
@@ -412,5 +412,6 @@ static const char* ociJsonTemplate = R"JSON(
     {{/ENABLE_RDK_PLUGINS}}
 }
 )JSON";
+
 
 
