@@ -9,8 +9,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <fcntl.h>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "StorageHelper.h"
@@ -38,14 +40,28 @@ TEST(StorageHelperTest, CleanMountLostAndFoundRejectsSymlinkAndCleansStaleEntrie
     ASSERT_EQ(mkdir(lostFound.c_str(), 0700), 0);
     std::string staleFile = lostFound + "/stale-file";
     std::string staleDirectory = lostFound + "/stale-directory";
+    std::string nestedDirectory = staleDirectory + "/nested-directory";
+    std::string nestedFile = nestedDirectory + "/nested-file";
+    std::string nestedSymlink = nestedDirectory + "/external";
     int staleFd = open(staleFile.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
     ASSERT_GE(staleFd, 0);
     close(staleFd);
     ASSERT_EQ(mkdir(staleDirectory.c_str(), 0700), 0);
+    ASSERT_EQ(mkdir(nestedDirectory.c_str(), 0700), 0);
+    int nestedFd = open(nestedFile.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    ASSERT_GE(nestedFd, 0);
+    close(nestedFd);
+    ASSERT_EQ(symlink(target, nestedSymlink.c_str()), 0);
 
     StorageHelper::cleanMountLostAndFound(mountPoint, "stale");
     EXPECT_EQ(access(staleFile.c_str(), F_OK), -1);
     EXPECT_EQ(access(staleDirectory.c_str(), F_OK), -1);
+    EXPECT_EQ(access(nestedDirectory.c_str(), F_OK), -1);
+    EXPECT_EQ(access(nestedFile.c_str(), F_OK), -1);
+    struct stat symlinkStat = {};
+    errno = 0;
+    EXPECT_EQ(lstat(nestedSymlink.c_str(), &symlinkStat), -1);
+    EXPECT_EQ(errno, ENOENT);
     EXPECT_EQ(access(targetFile.c_str(), F_OK), 0);
 
     unlink(targetFile.c_str());
@@ -53,3 +69,4 @@ TEST(StorageHelperTest, CleanMountLostAndFoundRejectsSymlinkAndCleansStaleEntrie
     rmdir(target);
     rmdir(mountPoint);
 }
+
