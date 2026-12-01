@@ -481,7 +481,14 @@ TEST_F(DobbySpecConfigTest, MountsAndPluginNames_JsonEscapingForBothTemplates)
             << variant.first << ": " << reader.getFormattedErrorMessages();
 
         const Json::Value& mounts = parsed["mounts"];
-        const Json::Value& last = mounts[mounts.size() - 1];
+        Json::ArrayIndex mountIndex = 0;
+        while (mountIndex < mounts.size() &&
+               mounts[mountIndex]["destination"].asString() != "/mnt/test")
+        {
+            ++mountIndex;
+        }
+        ASSERT_LT(mountIndex, mounts.size()) << variant.first;
+        const Json::Value& last = mounts[mountIndex];
         EXPECT_EQ(last["type"].asString(), mountType) << variant.first;
         ASSERT_EQ(last["options"].size(), 1u) << variant.first;
         EXPECT_EQ(last["options"][0].asString(), mountOpt) << variant.first;
