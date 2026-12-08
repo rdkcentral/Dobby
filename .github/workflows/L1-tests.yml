@@ -88,6 +88,7 @@ jobs:
           sudo $GITHUB_WORKSPACE/build/tests/L1_testing/tests/DobbyUtilsTest/DobbyUtilsL1Test --gtest_output="json:$(pwd)/DobbyUtilsL1TestResults.json"
           sudo valgrind --tool=memcheck --leak-check=yes --show-reachable=yes --track-fds=yes --fair-sched=try $GITHUB_WORKSPACE/build/tests/L1_testing/tests/DobbyManagerTest/DobbyManagerL1Test --gtest_output="json:$(pwd)/DobbyManagerL1TestResults.json"
           sudo valgrind --tool=memcheck --leak-check=yes --show-reachable=yes --track-fds=yes --fair-sched=try $GITHUB_WORKSPACE/build/tests/L1_testing/tests/DobbySpecConfigTest/DobbySpecConfigL1Test --gtest_output="json:$(pwd)/DobbySpecConfigL1TestResults.json"
+          sudo $GITHUB_WORKSPACE/build/tests/L1_testing/tests/StorageHelperTest/StorageHelperL1Test --gtest_output="json:$(pwd)/StorageHelperL1TestResults.json"
 
       - name: Generate coverage
         if: ${{ matrix.coverage == 'with-coverage' && matrix.extra_flags == 'RUN_TESTS' && matrix.build_type == 'Debug' }}
@@ -122,6 +123,8 @@ jobs:
             DobbyUtilsL1TestResults.json
             DobbyManagerL1TestResults.json
             DobbySpecConfigL1TestResults.json
+            StorageHelperL1TestResults.json
             filtered_coverage.info
             coverage
           if-no-files-found: warn
+
