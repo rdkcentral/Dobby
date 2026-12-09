@@ -114,6 +114,8 @@ static const char* kMemTemplateStr  = "LIMIT={{MEM_LIMIT}} SWAP={{MEM_SWAP}}";
 // ── Inline ctemplate for reading NO_NEW_PRIVS back from the dict ─────────────
 static const char* kPrivsTemplateName = "test_no_new_privs";
 static const char* kPrivsTemplateStr  = "NO_NEW_PRIVS={{NO_NEW_PRIVS}}";
+static const char* kSeccompTemplateName = "test_seccomp_names";
+static const char* kSeccompTemplateStr = R"({"names":[{{SECCOMP_SYSCALLS}}]})";
 
 static const char* kCwdTemplateName = "test_working_directory";
 static const char* kCwdTemplateStr  = "CWD={{WORKING_DIRECTORY}}";
@@ -182,6 +184,11 @@ protected:
         ctemplate::StringToTemplateCache(
             kCwdTemplateName,
             kCwdTemplateStr,
+            ctemplate::DO_NOT_STRIP);
+
+        ctemplate::StringToTemplateCache(
+            kSeccompTemplateName,
+            kSeccompTemplateStr,
             ctemplate::DO_NOT_STRIP);
     }
 
@@ -253,6 +260,30 @@ TEST_F(DobbySpecConfigTest, SwapLimit_DefaultsToUnlimited)
     EXPECT_TRUE(cfg->isValid());
 
     EXPECT_EQ(expandMemTemplate(*cfg), "LIMIT=2998272 SWAP=-1");
+}
+
+TEST_F(DobbySpecConfigTest, SeccompNamesAreJsonEncoded)
+{
+    auto cfg = makeConfig(kSpecMemOnly);
+    ASSERT_TRUE(cfg->isValid());
+
+    Json::Value seccomp;
+    seccomp["defaultAction"] = "SCMP_ACT_ALLOW";
+    seccomp["syscalls"]["action"] = "SCMP_ACT_ERRNO";
+    seccomp["syscalls"]["names"].append("read\"]},\"hooks\":{}");
+    ASSERT_TRUE(cfg->processSeccomp(seccomp, cfg->mDictionary));
+
+    std::string output;
+    ASSERT_TRUE(ctemplate::ExpandTemplate(kSeccompTemplateName,
+                                          ctemplate::DO_NOT_STRIP,
+                                          cfg->mDictionary,
+                                          &output));
+    Json::Value parsed;
+    Json::Reader reader;
+    ASSERT_TRUE(reader.parse(output, parsed));
+    EXPECT_EQ(parsed["names"].size(), 1u);
+    EXPECT_EQ(parsed["names"][0].asString(), "read\"]},\"hooks\":{}");
+    EXPECT_FALSE(parsed.isMember("hooks"));
 }
 
 TEST_F(DobbySpecConfigTest, PhysicalMemoryLimit_UsesRamShareOfTotalCapacity)
@@ -400,6 +431,75 @@ TEST_F(DobbySpecConfigTest, Cwd_IsOptionalAndDefaultsToContainerRoot)
     EXPECT_EQ(expandCwdTemplate(*cfg), "CWD=/");
 }
 
+TEST_F(DobbySpecConfigTest, MountsAndPluginNames_JsonEscapingForBothTemplates)
+{
+    const std::string mountType = "tm\"pfs";
+    const std::string mountOpt = "ro\", \"rw";
+    const std::string legacyName = "legacy\"}, \"injected\": {\"x\":\"";
+    const std::string rdkName = "rdk\"}, \"injected\": {\"x\":\"";
+
+    auto cfg = makeConfig(kSpecMemOnly);
+    ASSERT_TRUE(cfg->isValid());
+
+    auto* mount = cfg->mDictionary->AddSectionDictionary("MOUNT_SECTION");
+    mount->SetValue("MOUNT_DST", "/mnt/test");
+    mount->SetValue("MOUNT_TYPE", mountType);
+    mount->SetValue("MOUNT_SRC", "src");
+    mount->AddSectionDictionary("MOUNT_OPT_SECTION")->SetValue("MOUNT_OPT", mountOpt);
+
+    cfg->mDictionary->ShowSection("ENABLE_LEGACY_PLUGINS");
+    auto* legacy = cfg->mDictionary->AddSectionDictionary("DOBBY_PLUGIN_SECTION");
+    legacy->SetValue("PLUGIN_NAME", legacyName);
+    legacy->SetValue("PLUGIN_DATA", "{}");
+
+    cfg->mDictionary->ShowSection("ENABLE_RDK_PLUGINS");
+    auto* rdk = cfg->mDictionary->AddSectionDictionary("RDK_PLUGIN_SECTION");
+    rdk->SetValue("RDK_PLUGIN_NAME", rdkName);
+    rdk->SetValue("RDK_PLUGIN_REQUIRED", "false");
+    rdk->SetValue("RDK_PLUGIN_DEPENDS_ON", "[]");
+    rdk->SetValue("RDK_PLUGIN_DATA", "{}");
+
+    const std::pair<const char*, const char*> templateVariants[] = {
+        {"test_oci_standard_mount_escape", ociJsonTemplateStandard},
+        {"test_oci_vm_mount_escape", ociJsonTemplateVm},
+    };
+
+    for (const auto& variant : templateVariants)
+    {
+        ctemplate::TemplateCache cache;
+        ASSERT_TRUE(cache.StringToTemplateCache(variant.first, variant.second,
+                                                ctemplate::STRIP_WHITESPACE));
+        cache.Freeze();
+
+        std::string rendered;
+        ASSERT_TRUE(cache.ExpandNoLoad(variant.first, ctemplate::STRIP_WHITESPACE,
+                                       cfg->mDictionary, nullptr, &rendered));
+
+        Json::Value parsed;
+        Json::Reader reader;
+        ASSERT_TRUE(reader.parse(rendered, parsed))
+            << variant.first << ": " << reader.getFormattedErrorMessages();
+
+        const Json::Value& mounts = parsed["mounts"];
+        Json::ArrayIndex mountIndex = 0;
+        while (mountIndex < mounts.size() &&
+               mounts[mountIndex]["destination"].asString() != "/mnt/test")
+        {
+            ++mountIndex;
+        }
+        ASSERT_LT(mountIndex, mounts.size()) << variant.first;
+        const Json::Value& last = mounts[mountIndex];
+        EXPECT_EQ(last["type"].asString(), mountType) << variant.first;
+        ASSERT_EQ(last["options"].size(), 1u) << variant.first;
+        EXPECT_EQ(last["options"][0].asString(), mountOpt) << variant.first;
+
+        EXPECT_TRUE(parsed["legacyPlugins"].isMember(legacyName)) << variant.first;
+        EXPECT_TRUE(parsed["rdkPlugins"].isMember(rdkName)) << variant.first;
+        EXPECT_FALSE(parsed["legacyPlugins"].isMember("injected")) << variant.first;
+        EXPECT_FALSE(parsed["rdkPlugins"].isMember("injected")) << variant.first;
+    }
+}
+
 TEST_F(DobbySpecConfigTest, Cwd_JsonEscapingProducesValidConfigForBothTemplates)
 {
     const std::string cwd = "/home/my \"quoted\" app\\data";
@@ -453,4 +553,5 @@ TEST_F(DobbySpecConfigTest, Cwd_JsonEscapingProducesValidConfigForBothTemplates)
             << variant.first;
     }
 }
+
 
