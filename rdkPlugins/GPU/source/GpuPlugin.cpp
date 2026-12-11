@@ -27,7 +27,6 @@
 #include <unistd.h>
 #include <mntent.h>
 
-#include <fstream>
 
 REGISTER_RDK_PLUGIN(GpuPlugin);
 
@@ -313,79 +312,51 @@ bool GpuPlugin::isCgroupV2() const
 }
 
 /**
- *  @brief return ContainerGroupPath for this pid
+ *  @brief return ContainerGroupPath for cgroupv2
  *
- *  @param[in]  containerPid    The pid of the process in the container.
- *
- *  @return string to the cgroupDirPath  Path to the container cgroup.
+ *  @return string to the cgroupDirPath for the container.
  */
- std::string GpuPlugin::getContainerCgroupPath(pid_t pid) const
+std::string GpuPlugin::getContainerCgroupPath() const
 {
-    const std::string procCgroupPath =
-        "/proc/" + std::to_string(pid) + "/cgroup";
-
-    std::ifstream file(procCgroupPath);
-
-    if (!file.is_open())
-    {
-        AI_LOG_ERROR("failed to open '%s'",
-                    procCgroupPath.c_str());
-        return std::string();
-    }
-
-    std::string line;
-
-    while (std::getline(file, line))
-    {
-        //
-        // Expected cgroup-v2 format:
-        //
-        // 0::/com.rdk.dac.apps_xxxx
-        //
-        if (line.rfind("0::", 0) == 0)
-        {
-            const std::string relativePath =
-                line.substr(3);
-
-            return "/sys/fs/cgroup" + relativePath;
-        }
-    }
-
-    return std::string();
+    return "/sys/fs/cgroup/"+ mUtils->getContainerId();
 }
 
 /**
  *  @brief set Container GPU limit in bytes for cgroup v2
  *
- *  @param[in]  containerPid    The pid of the process in the container.
  *  @param[in]  memoryLimit     The memory limit set in the bundle config.
  *
  *  @return true if successful, otherwise false.
  */
-bool GpuPlugin::setupContainerGpuLimitV2(pid_t containerPid,
-                                         int memoryLimit)
+bool GpuPlugin::setupContainerGpuLimitV2(int memoryLimit)
 {
     AI_LOG_FN_ENTRY();
 
-    const std::string cgroupPath =
-        getContainerCgroupPath(containerPid);
+    const std::string cgroupPath = getContainerCgroupPath();
 
     if (cgroupPath.empty())
     {
         AI_LOG_ERROR_EXIT("failed to determine container cgroup");
         return false;
     }
+    struct stat pt;
+    if (stat(cgroupPath.c_str(), &pt) != 0)
+    {
+        AI_LOG_ERROR_EXIT(
+            "container cgroup '%s' does not exist"
+            cgroupPath.c_str());
+        return false;
+    }
 
-    const std::string gpuLimitPath =
-        cgroupPath + "/gpu.limit_in_bytes";
+
+    const std::string gpuLimitPath = cgroupPath + "/gpu.limit_in_bytes";
 
     struct stat st;
     if (stat(gpuLimitPath.c_str(), &st) != 0)
     {
         AI_LOG_ERROR_EXIT(
-            "gpu controller not delegated to container cgroup '%s'",
+            "gpu controller gpu.limit_in_bytes not delegated to container cgroup '%s'",
             cgroupPath.c_str());
-
         return false;
     }
 

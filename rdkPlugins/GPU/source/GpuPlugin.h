@@ -77,10 +77,9 @@ private:
     //
     bool isCgroupV2() const;
 
-    std::string getContainerCgroupPath(pid_t pid) const;
+    std::string getContainerCgroupPath() const;
 
-    bool setupContainerGpuLimitV2(pid_t containerPid,
-                                  int memoryLimit);
+    bool setupContainerGpuLimitV2(int memoryLimit);
 
 private:
     const std::string mName;
