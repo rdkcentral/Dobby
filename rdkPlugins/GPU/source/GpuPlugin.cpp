@@ -27,6 +27,8 @@
 #include <unistd.h>
 #include <mntent.h>
 
+#include <fstream>
+
 REGISTER_RDK_PLUGIN(GpuPlugin);
 
 GpuPlugin::GpuPlugin(std::shared_ptr<rt_dobby_schema> &containerConfig,
@@ -50,34 +52,21 @@ unsigned GpuPlugin::hookHints() const
 // Begin Hook Methods
 
 /**
- *  @brief we use the createRuntime point to create a cgroup and put the
- *  containered process into it.
+ *  @brief createRuntime, different gpu cgroup implementation for cgroupv2 and cgroupv1
  *
- *  The amount of memory to assign is read from the plugin's data section in
- *  the bundle config.
+ *  for v1 we use the createRuntime point to create the gpu cgroup by this plugin,
+ *  give it the same name as the container and put the containered process into it.
  *
- *  The cgroup is given the same name as the container.
+ *  for v2 the gpu cgroup is not created by this plugin, there the gpu cgroup is first class cgroupv2
+ *  controller in the system and is automatically created by the runtime with the container creation.
+ *
+ *  In both cases we do configure gpu cgroup with max amount of memory. That amount is read
+ *  from plugin's data section in the bundle config
  *
  *  @return true if successful, otherwise false.
  */
 bool GpuPlugin::createRuntime()
 {
-    const std::string cgroupDirPath = getGpuCgroupMountPoint();
-
-    // sanity check we have a gpu cgroup dir
-    if (cgroupDirPath.empty())
-    {
-        // On cgroups v2 the gpu controller is unavailable; degrade gracefully
-        struct stat st;
-        if (stat("/sys/fs/cgroup/cgroup.controllers", &st) == 0)
-        {
-            AI_LOG_WARN("gpu cgroup not available on cgroups v2, skipping");
-            return true;
-        }
-        AI_LOG_ERROR_EXIT("missing gpu cgroup directory");
-        return false;
-    }
-
     // get the container pid
     pid_t containerPid = mUtils->getContainerPid();
     if (!containerPid)
@@ -85,7 +74,6 @@ bool GpuPlugin::createRuntime()
         AI_LOG_ERROR_EXIT("couldn't find container pid");
         return false;
     }
-
     // get memory limit from the config
     if (mContainerConfig->rdk_plugins->gpu->data->memory <= 0)
     {
@@ -95,17 +83,33 @@ bool GpuPlugin::createRuntime()
 
     const int memLimit = mContainerConfig->rdk_plugins->gpu->data->memory;
 
-    // setup the gpu memory limit
-    setupContainerGpuLimit(std::move(cgroupDirPath), containerPid, memLimit);
-
-    return true;
+    // setup the gpu memory limit, difference between cgroup v2 and v1
+    //
+    // cgroup v2 path uses V2 method
+    if (isCgroupV2())
+    {
+        return setupContainerGpuLimitV2(containerPid, memLimit);
+    }
+    //
+    // cgroup v1 path use same code, method as before, includes gpu cgroup creation
+    const std::string cgroupDirPath = getGpuCgroupMountPoint();
+    // sanity check we have a gpu cgroup dir
+    if (cgroupDirPath.empty())
+    {
+        AI_LOG_ERROR_EXIT("missing gpu cgroup v1 directory");
+        return false;
+    }
+    return setupContainerGpuLimit(std::move(cgroupDirPath), containerPid, memLimit);
 }
 
 /**
- *  @brief We use the postStop point to remove the cgroup directory
- *  created in the createRuntime phase.
+ *  @brief postStop point is used in cgroupv1 to remove the cgroup directory
+ *  we created in the createRuntime phase.
+ *  The directory has same name as the container id.
  *
- *  The directory will have the same name as the container id.
+ *  For cgroup v2 the "gpu" cgroup is first class cgroup controller systemwide
+ *  and the runtime will automatically remove it with container shutdown
+ *  We don't need toremove it manually in this plugin
  *
  *  @return true if successful, otherwise false.
  */
@@ -113,23 +117,25 @@ bool GpuPlugin::postStop()
 {
     AI_LOG_FN_ENTRY();
 
+    // For cgroup v2 we don't need to remove cgroup dir by this plugin
+    // do nothing and return successful
+    if (isCgroupV2())
+    {
+        AI_LOG_FN_EXIT();
+        return true;
+    }
+
+    // cgroup v1 handling
     const std::string cgroupDirPath = getGpuCgroupMountPoint();
 
     // sanity check we have a gpu cgroup dir
     if (cgroupDirPath.empty())
     {
-        // On cgroups v2 the gpu controller is unavailable; nothing to clean up
-        struct stat st;
-        if (stat("/sys/fs/cgroup/cgroup.controllers", &st) == 0)
-        {
-            AI_LOG_FN_EXIT();
-            return true;
-        }
         AI_LOG_ERROR_EXIT("missing gpu cgroup directory");
         return false;
     }
 
-    // remove the container's gpu cgroup directory
+    // remove the container's gpu cgroup v1 directory
     const std::string cgroupPath = cgroupDirPath + "/" + mUtils->getContainerId();
     if (rmdir(cgroupPath.c_str()) < 0)
     {
@@ -174,28 +180,19 @@ std::vector<std::string> GpuPlugin::getDependencies() const
 
 // -----------------------------------------------------------------------------
 /**
- *  @brief Attempts to get the mount point of the gpu cgroup filesystem.
+ *  @brief Attempts to get the mount point of the gpu cgroup v1 filesystem.
  *
  *  This scans the mount table looking for the cgroups mount, if this fails
  *  it's pretty fatal.
  *
  *  On cgroups v1 this is typically "/sys/fs/cgroup/gpu".
- *  On cgroups v2 the gpu custom controller is not available (returns empty).
+ *  Method is not applicable to cgroups v2
  *
  *  @return a string to the gpu cgroup path, or empty if not found.
  */
 std::string GpuPlugin::getGpuCgroupMountPoint()
 {
     AI_LOG_FN_ENTRY();
-
-    // On cgroups v2 there is no separate gpu cgroup controller
-    struct stat st;
-    if (stat("/sys/fs/cgroup/cgroup.controllers", &st) == 0)
-    {
-        AI_LOG_WARN("gpu cgroup controller not available on cgroups v2");
-        AI_LOG_FN_EXIT();
-        return std::string();
-    }
 
     std::string mountPoint;
 
@@ -242,10 +239,9 @@ std::string GpuPlugin::getGpuCgroupMountPoint()
     return mountPoint;
 }
 
-// -----------------------------------------------------------------------------
 /**
  *  @brief Creates a gpu cgroup for the container and moves the container into
- *  it.
+ *  it. Only applicable for cgroup v1
  *
  *  The cgroup is given the same name as the container.
  *
@@ -297,6 +293,118 @@ bool GpuPlugin::setupContainerGpuLimit(const std::string cgroupDirPath,
                           "'%s'", mUtils->getContainerId().c_str());
         return false;
     }
+
+    AI_LOG_FN_EXIT();
+    return true;
+}
+
+/**
+ *  @brief Identifies if operating on cgroup v2 filesystem
+ *
+ *  Need it for different code handling of gpu cgroup v1 vs v2
+ *
+ *  @return true if cgroup v2, otherwise false.
+ */
+bool GpuPlugin::isCgroupV2() const
+{
+    struct stat st;
+    return (stat("/sys/fs/cgroup/cgroup.controllers",
+                 &st) == 0);
+}
+
+/**
+ *  @brief return ContainerGroupPath for this pid
+ *
+ *  @param[in]  containerPid    The pid of the process in the container.
+ *
+ *  @return string to the cgroupDirPath  Path to the container cgroup.
+ */
+ std::string GpuPlugin::getContainerCgroupPath(pid_t pid) const
+{
+    const std::string procCgroupPath =
+        "/proc/" + std::to_string(pid) + "/cgroup";
+
+    std::ifstream file(procCgroupPath);
+
+    if (!file.is_open())
+    {
+        AI_LOG_ERROR("failed to open '%s'",
+                    procCgroupPath.c_str());
+        return std::string();
+    }
+
+    std::string line;
+
+    while (std::getline(file, line))
+    {
+        //
+        // Expected cgroup-v2 format:
+        //
+        // 0::/com.rdk.dac.apps_xxxx
+        //
+        if (line.rfind("0::", 0) == 0)
+        {
+            const std::string relativePath =
+                line.substr(3);
+
+            return "/sys/fs/cgroup" + relativePath;
+        }
+    }
+
+    return std::string();
+}
+
+/**
+ *  @brief set Container GPU limit in bytes for cgroup v2
+ *
+ *  @param[in]  containerPid    The pid of the process in the container.
+ *  @param[in]  memoryLimit     The memory limit set in the bundle config.
+ *
+ *  @return true if successful, otherwise false.
+ */
+bool GpuPlugin::setupContainerGpuLimitV2(pid_t containerPid,
+                                         int memoryLimit)
+{
+    AI_LOG_FN_ENTRY();
+
+    const std::string cgroupPath =
+        getContainerCgroupPath(containerPid);
+
+    if (cgroupPath.empty())
+    {
+        AI_LOG_ERROR_EXIT("failed to determine container cgroup");
+        return false;
+    }
+
+    const std::string gpuLimitPath =
+        cgroupPath + "/gpu.limit_in_bytes";
+
+    struct stat st;
+    if (stat(gpuLimitPath.c_str(), &st) != 0)
+    {
+        AI_LOG_ERROR_EXIT(
+            "gpu controller not delegated to container cgroup '%s'",
+            cgroupPath.c_str());
+
+        return false;
+    }
+
+    if (!mUtils->writeTextFile(gpuLimitPath,
+                               std::to_string(memoryLimit),
+                               O_TRUNC,
+                               0700))
+    {
+        AI_LOG_ERROR_EXIT(
+            "failed to set gpu memory limit for container '%s'",
+            mUtils->getContainerId().c_str());
+
+        return false;
+    }
+
+    AI_LOG_INFO(
+        "set gpu memory limit to %d bytes on cgroup '%s'",
+        memoryLimit,
+        cgroupPath.c_str());
 
     AI_LOG_FN_EXIT();
     return true;

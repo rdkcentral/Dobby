@@ -34,12 +34,11 @@
  *
  *  Sets the gpu memory limits for a given container.
  *
- *  This plugin simply creates a gpu cgroup for the container, sets the limit
- *  and then moves the containered process into it.
+ *  For cgroup v1 this plugin creates a dedicated gpu cgroup,
+ *  sets the limit and then moves the container process into it.
  *
- *  This is effectively what crun does for all the other limits, but it
- *  doesn't know about the custom gpu cgroup as that is an extension to the
- *  default cgroups.
+ *  For cgroup v2 this plugin writes the gpu limit directly to
+ *  the container's unified cgroup.
  */
 class GpuPlugin : public RdkPluginBase
 {
@@ -72,6 +71,16 @@ private:
 
     bool bindMountGpuCgroup(const std::string &source,
                             const std::string &target);
+
+    //
+    // cgroup v2 support
+    //
+    bool isCgroupV2() const;
+
+    std::string getContainerCgroupPath(pid_t pid) const;
+
+    bool setupContainerGpuLimitV2(pid_t containerPid,
+                                  int memoryLimit);
 
 private:
     const std::string mName;
